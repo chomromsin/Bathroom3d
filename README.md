@@ -15,10 +15,12 @@
 
 ```powershell
 cd source
-npm run deploy
+npm.cmd run deploy
 ```
 
 คำสั่งนี้ build, commit, push ขึ้น `main` แล้วส่งโฟลเดอร์ `site` ไปที่ branch `gh-pages` ซึ่ง GitHub เปิดเป็นเว็บ รอราว 1–2 นาทีจึงเห็นของใหม่
+
+ใช้ `npm.cmd` เพราะ PowerShell บน Windows มักบล็อก `npm` ไว้ ส่วน Mac / Linux ใช้ `npm` ตามปกติ
 
 ## ฝังใน WordPress
 
@@ -55,9 +57,9 @@ npm run deploy
 
 ```powershell
 cd source
-npm install
-npm run dev      # http://localhost:5188
-npm run build    # เขียนทับ ../site
+npm.cmd install
+npm.cmd run dev      # http://localhost:5188
+npm.cmd run build    # เขียนทับ ../site
 ```
 
 - สีและวัสดุตั้งต้น: `source/src/scene/palette.js`
