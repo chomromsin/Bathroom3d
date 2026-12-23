@@ -1,0 +1,19 @@
+{
+  "name": "bathroom-sdf",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5188 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --port 5189 --strictPort",
+    "deploy": "vite build && git -C .. add -A && (git -C .. commit -m \"Update site\" || echo Nothing new to commit) && git -C .. push && git -C .. subtree push --prefix site origin gh-pages"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-sans-thai": "^5.3.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.5"
+  }
+}

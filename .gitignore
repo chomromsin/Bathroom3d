@@ -1,0 +1,9 @@
+# The repository is public: only what is listed here ever gets in,
+# whatever else is saved in this folder.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/site/
+!/source/
+node_modules/
