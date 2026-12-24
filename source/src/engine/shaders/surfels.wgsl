@@ -6,23 +6,23 @@ const PORTAL_A = (WX1 - WX0) * (WY1 - WY0);
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-  let i = gid.x;
+  // a light build refreshes every STRIDE-th entry per frame
+  let i = gid.x * STRIDE + F.tick.x % STRIDE;
   if (i >= min(atomicLoad(&counts[0]), SURFEL_MAX)) { return; }
   let s = pool[i];
-  let id = s.idpart & 255u;
-  let n = s.nrm;
-  if (dot(n, n) < 0.5) { return; }
+  let id = s.info.y & 255u;
+  let n = octDec(s.info.x); let home = s.pos.xyz;
   let rays = i32(F.opt.x);
   var D = vec3f(0.0); var B = vec3f(0.0);
   rngInit(vec2u(i & 1023u, i >> 10u), F.tick.x, 53u);
   let tb = onb(n);
   for (var r = F.zero.x; r < rays; r++) {
-    var x = s.pos;
+    var x = home;
     if (id >= 32u) {
       // spread the samples over the whole patch, staying inside the room
       let j = (rnd2() - 0.5) * 0.045;
       x += tb[0] * j.x + tb[1] * j.y;
-      if (x.z >= 0.0 && s.pos.z >= 0.0) { x = clamp(x, vec3f(0.002), vec3f(RW, RH, RD) - 0.002); } else { x = s.pos; }
+      if (x.z >= 0.0 && home.z >= 0.0) { x = clamp(x, vec3f(0.002), vec3f(RW, RH, RD) - 0.002); } else { x = home; }
     }
     x += n * 0.0025;
     // sun
@@ -89,9 +89,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let cap = F.misc.w * 6.0;
   D *= inv; B *= inv;
   D *= min(1.0, cap / max(lum(D), 1e-6)); B *= min(1.0, cap / max(lum(B), 1e-6));
-  let c = min(s.count, F.opt.y);
+  let c = min(s.pos.w, F.opt.y);
   let k = 1.0 / (c + 1.0);
-  pool[i].direct = mix(s.direct, D, k);
-  pool[i].bounce = mix(s.bounce, B, k);
-  pool[i].count = c + 1.0;
+  pool[i].direct = vec4f(mix(s.direct.xyz, D, k), 0.0);
+  pool[i].bounce = vec4f(mix(s.bounce.xyz, B, k), 0.0);
+  pool[i].pos = vec4f(home, c + 1.0);
 }

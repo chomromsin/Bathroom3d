@@ -2,6 +2,8 @@
 // and resources are bound by the name of the shader variable.
 
 export class NoWebGPU extends Error {}
+// iPads call themselves Macs, but no Mac has a touch screen
+export const handheld = () => navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod|Mobile/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
 const WANTED = ['float32-filterable', 'timestamp-query', 'texture-formats-tier1'];
 // textures that hold 32-bit floats and are only ever read with textureLoad
@@ -26,6 +28,10 @@ export class Gpu {
     this.ids = new WeakMap();
     this.nextId = 1;
     this.has = (f) => device.features.has(f);
+    const i = adapter.info ?? {}; this.info = `${i.vendor ?? ''} ${i.architecture ?? ''}`.trim();
+    this.software = !!(i.isFallbackAdapter ?? adapter.isFallbackAdapter) || /swiftshader/i.test(this.info);
+    // phones, tablets, and graphics built into the processor
+    this.modest = handheld() || /^(qualcomm|arm|img-tec|imagination|samsung|broadcom)/i.test(this.info) || (/^intel/i.test(this.info) && !/hpg/i.test(this.info));
     device.addEventListener('uncapturederror', (e) => console.error('[webgpu]', e.error.message));
   }
 
@@ -79,11 +85,18 @@ export class Gpu {
     }
     for (let i = 0; i < groups.length; i++) groups[i] ||= [];
     const layouts = groups.map((g) => this.layout(g.map(layoutEntry)));
-    const pipeline = await this.device.createComputePipelineAsync({
-      label: `${label}.${entry}`,
-      layout: this.device.createPipelineLayout({ bindGroupLayouts: layouts }),
-      compute: { module, entryPoint: entry },
-    });
+    let pipeline;
+    try {
+      pipeline = await this.device.createComputePipelineAsync({
+        label: `${label}.${entry}`,
+        layout: this.device.createPipelineLayout({ bindGroupLayouts: layouts }),
+        compute: { module, entryPoint: entry },
+      });
+    } catch (e) {
+      // Safari puts the whole translated shader first and the reason last
+      const m = String(e?.message ?? e);
+      throw new Error(`[${label}.${entry}] ${m.length > 900 ? `… ${m.slice(-900)}` : m}`);
+    }
     return new Kernel(this, `${label}.${entry}`, pipeline, layouts, groups);
   }
 }

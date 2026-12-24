@@ -28,7 +28,10 @@ import { LAMP_CENTRE, LAMP_OBJ, LAMP_RADIUS, OBJECTS, rotY } from '../scene/obje
 
 const U = () => GPUBufferUsage;
 const GRID = [64, 52, 75];
-const SURFELS = 98304;
+// what is fixed at start-up: size of the light cache, share of it refreshed per
+// frame, landscape map, sky map, plant volume
+const FULL = { surfels: 98304, stride: 1, land: 3072, env: 384, plant: [256, 236, 256] };
+const LIGHT = { surfels: 49152, stride: 3, land: 2048, env: 192, plant: [128, 118, 128] };
 // how many old samples survive a change: [per pixel, per surfel, frames before counting on]
 const KEEP = { lamp: [3, 2, 10], sky: [14, 8, 0], move: [24, 14, 0], material: [16, 5, 4] };
 
@@ -47,11 +50,13 @@ export const QUALITY = {
   high: { atrous: 5, surfelRays: 1, cloudSteps: 30 },
   medium: { atrous: 4, surfelRays: 1, cloudSteps: 20 },
   low: { atrous: 4, surfelRays: 1, cloudSteps: 14 },
+  tiny: { atrous: 3, surfelRays: 1, cloudSteps: 9 },
 };
 
 export class PathTracer {
-  constructor(gpu) {
-    this.gpu = gpu;
+  // `light` halves or quarters every fixed cost, for phones and integrated graphics
+  constructor(gpu, { light = false } = {}) {
+    this.gpu = gpu; this.light = light; this.L = light ? LIGHT : FULL;
     this.frame = new Frame();
     this.quality = QUALITY.high;
     this.R = {};
@@ -74,7 +79,7 @@ export class PathTracer {
 
   // ── set-up ────────────────────────────────────────────────────────────────
   async init(progress = () => {}) {
-    const { gpu, R } = this, d = gpu.device;
+    const { gpu, R, L } = this, d = gpu.device;
     const tier1 = gpu.has('texture-formats-tier1');
     const S = U().STORAGE;
     this.frameBuf = gpu.buffer('frame', this.frame.data.byteLength, U().UNIFORM);
@@ -83,7 +88,7 @@ export class PathTracer {
     R.repSamp = d.createSampler({ minFilter: 'linear', magFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
     R.grid = gpu.buffer('grid', GRID[0] * GRID[1] * GRID[2] * 8, S);
     R.table = gpu.buffer('surfel table', GRID[0] * GRID[1] * GRID[2] * 6 * 4, S);
-    this.pools = [0, 1].map((i) => gpu.buffer(`surfels ${i}`, SURFELS * 64, S));
+    this.pools = [0, 1].map((i) => gpu.buffer(`surfels ${i}`, L.surfels * 64, S));
     this.counts = [0, 1].map((i) => gpu.buffer(`surfel count ${i}`, 16, S));
     R.pool = this.pools[0]; R.counts = this.counts[0];
     R.args = gpu.buffer('indirect', 16, S | U().INDIRECT);
@@ -98,19 +103,20 @@ export class PathTracer {
     R.lutS = gpu.texture('sky sun', 320, 160, 'rgba16float');
     R.lutN = gpu.texture('sky moon', 320, 160, 'rgba16float');
     R.noiseT = gpu.texture('cloud noise', 128, 128, 'rgba8unorm', { d: 128 });
-    R.landT = gpu.texture('landscape', 3072, 3072, 'rgba16float');
-    R.envLo = gpu.texture('env', 384, 384, 'rgba16float');
-    const V = tier1 ? [256, 236, 256] : [160, 148, 160];
+    R.landT = gpu.texture('landscape', L.land, L.land, 'rgba16float');
+    R.envLo = gpu.texture('env', L.env, L.env, 'rgba16float');
+    const V = tier1 || this.light ? L.plant : [160, 148, 160];
     this.plantDim = V;
     R.plantTex = gpu.texture('plant distance', V[0], V[1], tier1 ? 'r16float' : 'rgba16float', { d: V[2] });
     R.leafTex = gpu.texture('plant leaves', V[0], V[1], tier1 ? 'r8unorm' : 'rgba8unorm', { d: V[2] });
 
-    const H = FRAME_WGSL + common, SC = H + sdf + scene + materials + lights + bindScene;
+    const tune = (src) => src.replace(/const SURFEL_MAX = \d+u;/, `const SURFEL_MAX = ${L.surfels}u;\nconst STRIDE = ${L.stride}u;`);
+    const H = FRAME_WGSL + common, SC = H + sdf + scene + materials + tune(lights) + bindScene;
     const histFmt = (this.histFormat = gpu.has('float32-filterable') ? 'rgba32float' : 'rgba16float');
     const pl = tier1 ? plant.replace('<rgba16float, write>', '<r16float, write>').replace('<rgba8unorm, write>', '<r8unorm, write>') : plant;
     const G0 = { shared: [0] };
     const list = [
-      ['plant', pl], ['grid', H + sdf + grid], ['surfelArgs', surfelArgs],
+      ['plant', pl], ['grid', H + sdf + grid], ['surfelArgs', tune(surfelArgs)],
       ...['transLut', 'multiLut', 'viewSun', 'viewMoon', 'noise', 'land', 'envLow', 'reduce', 'windowView'].map((e) => [e, H + sky, e]),
       ['surfels', SC + surfels, 'main', G0], ['clear', SC + surfelSweep, 'clear', G0], ['sweep', SC + surfelSweep, 'sweep', G0],
       ['primary', SC + camera + gbuffer + primary, 'main', G0],
@@ -120,12 +126,17 @@ export class PathTracer {
       ['taau', H + camera + gbuffer + taau.replace('HIST_FORMAT', histFmt)], ['present', H + present],
     ];
     const t0 = performance.now(); let done = 0; this.compile = {};
-    this.K = Object.fromEntries(await Promise.all(list.map(async ([name, code, entry, opt]) => {
-      const k = await gpu.kernel(name, code, entry, opt);
-      this.compile[name] = Math.round(performance.now() - t0);
-      progress(0.05 + 0.75 * (++done / list.length));
-      return [name, k];
-    })));
+    // all at once on a computer; two at a time on a phone, whose compiler has little memory
+    this.K = {}; const todo = [...list];
+    const worker = async () => {
+      for (let job; (job = todo.shift());) {
+        const [name, code, entry, opt] = job;
+        this.K[name] = await gpu.kernel(name, code, entry, opt);
+        this.compile[name] = Math.round(performance.now() - t0);
+        progress(0.05 + 0.75 * (++done / list.length));
+      }
+    };
+    await Promise.all(Array.from({ length: this.light ? 2 : list.length }, worker));
     this.compileMs = performance.now() - t0;
     await this.bake(progress);
   }
@@ -138,9 +149,11 @@ export class PathTracer {
     const stems = gpu.buffer('stems', P.stems.byteLength, U().STORAGE, P.stems);
     const slice = gpu.buffer('slice', 16, U().UNIFORM);
     const [X, Y, Z] = this.plantDim;
-    for (let z = 0; z < Z; z += 32) {
+    const thick = this.light ? 4 : 32;
+    for (let z = 0; z < Z; z += thick) {
       q.writeBuffer(slice, 0, new Uint32Array([z, P.nLeaves, P.nStems, 0]));
-      this.once((p) => K.plant.run(p, { S: slice, leaves, stems, outD: R.plantTex, outL: R.leafTex }, Math.ceil(X / 8), Math.ceil(Y / 8), 8));
+      this.once((p) => K.plant.run(p, { S: slice, leaves, stems, outD: R.plantTex, outL: R.leafTex }, Math.ceil(X / 8), Math.ceil(Y / 8), thick / 4));
+      if (this.light) await q.onSubmittedWorkDone();
     }
     await q.onSubmittedWorkDone();
     [leaves, stems, slice].forEach((b) => b.destroy());
@@ -151,13 +164,25 @@ export class PathTracer {
       K.multiLut.run(p, { ...R, outM: R.lutM }, 4, 4);
       K.noise.run(p, { ...R, outN: R.noiseT }, 32, 32, 32);
     });
-    const N = R.landT.width, rows = N / 32;             // small slices, so that a slow card never stalls
-    for (let y = 0; y < N; y += rows) {
+    // The landscape in slices that fit the graphics card: a long job would freeze
+    // the screen, or make the system reset the card. If the whole map would take
+    // too long, start over with a smaller one.
+    let N = R.landT.width, rows = N / 32, y = 0; const goal = this.light ? 90 : 160;
+    if (this.light) rows = 8;
+    while (y < N) {
+      rows = Math.min(rows, N - y);
       this.frame.set('env', 0, 0, 0, y); this.upload();
+      const t0 = performance.now();
       this.once((p) => K.land.run(p, { ...R, outL: R.landT }, N / 8, rows / 8));
       await q.onSubmittedWorkDone();
-      progress(0.86 + 0.12 * (y + rows) / N);
+      const ms = performance.now() - t0; this.rowMs = ms / rows; y += rows;
+      if (y >= N / 8 && N > 768 && this.rowMs * N > 9000) {
+        N = Math.max(768, N / 2); y = 0; R.landT.destroy(); R.landT = gpu.texture('landscape', N, N, 'rgba16float');
+      }
+      if (ms > goal) rows = Math.max(8, Math.floor(rows / (ms / goal) / 8) * 8); else if (ms < goal / 3) rows = Math.min(rows * 2, 512);
+      progress(0.86 + 0.12 * y / N);
     }
+    this.pace = 1e6 * this.rowMs / N;          // ms per million landscape pixels: how fast is this card?
     this.frame.set('env');
   }
   once(fn) {
@@ -287,14 +312,14 @@ export class PathTracer {
     if (this.gridDirty) go('grid', { ...R, gridOut: R.grid }, GRID[0] / 4, GRID[1] / 4, Math.ceil(GRID[2] / 4));
     if (this.skyDirty) {
       go('viewSun', { ...R, outV: R.lutS }, 40, 20); go('viewMoon', { ...R, outV: R.lutN }, 40, 20);
-      go('envLow', { ...R, outE: R.envLo }, 48, 48);
+      go('envLow', { ...R, outE: R.envLo }, this.L.env / 8, this.L.env / 8);
       go('reduce', { ...R, envL: R.envLo, skyOut: R.sky }, 1);
     }
     if (this.moved || n === 0) {
       const o = this.flip, m = o ^ 1;
       R.pool = this.pools[m]; R.counts = this.counts[m]; this.flip = m;
       go('clear', R, Math.ceil(65536 / 256), Math.ceil(GRID[0] * GRID[1] * GRID[2] * 6 / 65536));
-      if (n > 0) go('sweep', { ...R, old: this.pools[o], oldCount: this.counts[o] }, SURFELS / 64);
+      if (n > 0) go('sweep', { ...R, old: this.pools[o], oldCount: this.counts[o] }, this.L.surfels / 64);
     }
     go('surfelArgs', R, 1);
     if (run) { pass = run.begin('surfels'); K.surfels.runIndirect(pass, R, R.args); pass.end(); } else K.surfels.runIndirect(pass, R, R.args);
@@ -317,7 +342,13 @@ export class PathTracer {
     if (this.wantPick) this.recordPick(enc, cur);
     run?.resolve(enc);
     d.queue.submit([enc.finish()]);
-    run?.read(); clock?.read((ms) => { this.gpuMs = this.gpuMs && !this.reset ? this.gpuMs * 0.85 + ms * 0.15 : ms; });
+    const took = (ms) => { this.gpuMs = this.gpuMs && !this.reset ? this.gpuMs * 0.85 + ms * 0.15 : ms; };
+    run?.read(); clock?.read(took);
+    // no time stamps (Safari, Firefox): time one frame at a time from the outside
+    if (!run && !clock && !this.timing) {
+      const t0 = performance.now(), size = this.w; this.timing = true;
+      d.queue.onSubmittedWorkDone().then(() => { this.timing = false; if (size === this.w) took(performance.now() - t0); }).catch(() => {});
+    }
 
     f.copy('prevPos', 'camPos', 4);
     f.copy('objPrev', 'obj', 64);
@@ -361,14 +392,15 @@ class Clock {
   resolve(e) { if (this.free) { e.resolveQuerySet(this.set, 0, 2, this.res, 0); e.copyBufferToBuffer(this.res, 0, this.map, 0, 16); this.due = true; } }
   read(ok) {
     if (!this.due) return; this.due = this.free = false;
-    this.map.mapAsync(GPUMapMode.READ).then(() => { const t = new BigInt64Array(this.map.getMappedRange()), ms = Number(t[1] - t[0]) / 1e6; this.map.unmap(); this.free = true; if (ms > 0 && ms < 500) ok(ms); }).catch(() => {});
+    this.map.mapAsync(GPUMapMode.READ).then(() => { const t = new BigInt64Array(this.map.getMappedRange()), ms = Number(t[1] - t[0]) / 1e6; this.map.unmap(); this.free = true; if (ms > 0 && ms < 5000) ok(ms); }).catch(() => {});
   }
 }
 
 // Optional GPU timings (?perf): every kernel gets its own pass and time stamps
 export class Profiler {
-  constructor(gpu) {
-    this.gpu = gpu; this.ms = {};
+  // `light` halves or quarters every fixed cost, for phones and integrated graphics
+  constructor(gpu, { light = false } = {}) {
+    this.gpu = gpu; this.light = light; this.L = light ? LIGHT : FULL; this.ms = {};
     const d = gpu.device;
     this.set = d.createQuerySet({ type: 'timestamp', count: 128 });
     this.res = d.createBuffer({ size: 1024, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });

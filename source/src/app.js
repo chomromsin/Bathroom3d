@@ -15,6 +15,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const INNER = { low: 0.6e6, medium: 1.1e6, high: 2.1e6, ultra: 3.7e6 };
 const OUTER = { low: 1.6e6, medium: 2.6e6, high: 4.2e6, ultra: 8.3e6 };
 const GOAL = 11.5;                                       // GPU milliseconds per frame aimed for
+const FLOOR = 0.42e6, SLOW_GOAL = 25, LEAST = 0.05e6;    // below FLOOR, rather give up frame rate than more detail
 // radiance of each lamp at full colour, kcd/m²: sconces, ceiling, bulb, candle
 const GLOW = [4.2, 4.2, 2.3, 10, 6];
 const TILE_SIZE = [[0.15, 0.075], [0.1, 0.1], [0.05, 0.2], [0.14, 0.14], [0.06, 0.18]];
@@ -26,7 +27,7 @@ export class App {
     this.layout = new Layout(); if (kept.items) this.layout.fromJSON(kept.items);
     this.walker = new Walker(this.layout); this.walker.height = this.state.height; this.walker.fov = this.walker.fovNow = this.state.fov; this.walker.jump('room');
     this.mover = new Mover(this.layout, this.walker, (what) => this.onMove(what));
-    this.over = -1; this.budget = INNER.high; this.gpuMs = 0; this.drawn = false;
+    this.over = -1; this.budget = pt.light ? 0.15e6 : INNER.high; this.gpuMs = 0; this.drawn = false;
     this.pushAll();
     this.input = new Input(this, canvas);
     this.ui = new UI(root, this);
@@ -75,7 +76,7 @@ export class App {
     if (k === 'height') { this.walker.height = v; this.walker.stand(); }
     if (k === 'fov') this.walker.fov = v;
     if (k === 'ev') { this.pt.ev = v; this.pt.still = 0; this.pt.overlay = 0; }
-    if (k === 'quality') { this.tune = 0; if (v === 'auto') this.budget = INNER.high; this.fit(); }
+    if (k === 'quality') { this.tune = 0; if (v === 'auto') this.budget = this.guess(); this.fit(); }
     this.touch();
   }
   setLanguage(l) { this.state.lang = l; setLang(l); this.touch(); }
@@ -116,20 +117,26 @@ export class App {
   // ── picture size ──────────────────────────────────────────────────────────
   fit() {
     const q = this.state.quality, k = devicePixelRatio || 1; let W = innerWidth * k, H = innerHeight * k; if (!(W > 1 && H > 1)) return;
-    const s = Math.min(1, Math.sqrt(OUTER[q === 'auto' ? 'ultra' : q] / (W * H))); W = Math.round(W * s); H = Math.round(H * s);
-    const budget = q === 'auto' ? this.budget : INNER[q], r = Math.min(1, Math.sqrt(budget / (W * H)));
-    this.pt.quality = QUALITY[q === 'auto' ? (budget > 1.6e6 ? 'high' : budget > 0.8e6 ? 'medium' : 'low') : q];
+    const auto = q === 'auto', small = this.pt.light;    // phones: the same steps, a quarter of the size
+    const outer = !auto ? OUTER[q] * (small ? 0.35 : 1) : this.budget < FLOOR ? Math.max(this.budget * 4, 0.7e6) : small ? OUTER.medium : OUTER.ultra;
+    const s = Math.min(1, Math.sqrt(outer / (W * H))); W = Math.round(W * s); H = Math.round(H * s);
+    const budget = auto ? this.budget : INNER[q] * (small ? 0.25 : 1), r = Math.min(1, Math.sqrt(budget / (W * H)));
+    this.pt.quality = QUALITY[auto || small ? (budget > 1.6e6 ? 'high' : budget > 0.8e6 ? 'medium' : budget > 0.35e6 ? 'low' : 'tiny') : q];
     if (this.pt.resize(W * r, H * r, W, H)) { this.renderer.setPixelRatio(1); this.renderer.setSize(W, H, false); this.post.setSource(this.pt.output); this.wake(); }
   }
   // Automatic quality: pick the resolution this graphics card can hold.
   // Returns true when the size changed. `ms` is GPU time per frame.
   adapt(ms, may = true) {
     if (this.state.quality !== 'auto' || !ms) return false;
-    const want = clamp(this.budget * (GOAL / ms), 0.42e6, INNER.ultra), k = want / this.budget;
+    let want = this.budget * (GOAL / ms); if (want < FLOOR) want = clamp(this.budget * (SLOW_GOAL / ms), LEAST, FLOOR);
+    want = Math.min(want, INNER.ultra); const k = want / this.budget;
     if ((k > 0.88 && k < 1.18) || !may) return false;
     this.budget = this.budget * Math.min(k, 2.2); const w = this.pt.w; this.fit();
     return this.pt.w !== w;
   }
+
+  // first guess, from how long the landscape took to draw
+  guess() { const p = this.pt.pace; return p ? clamp(2.1e6 * (4.5 / p), this.pt.light ? 0.08e6 : 0.2e6, this.pt.light ? 0.6e6 : INNER.high) : INNER.high; }
 
   // ── the loop ──────────────────────────────────────────────────────────────
   wake() { this.awake = performance.now(); }
@@ -156,7 +163,7 @@ export class App {
   // keep an eye on slow frames after the start-up calibration
   watch(now, dt) {
     if (!this.ready || document.hidden) return;
-    const ms = this.pt.gpuMs || dt * 1000 * 0.7; this.slow = this.drawn && ms > 19 ? (this.slow || 0) + dt : 0;
+    const ms = this.pt.gpuMs || dt * 1000 * 0.7; this.slow = this.drawn && ms > (this.budget < FLOOR ? 40 : 19) ? (this.slow || 0) + dt : 0;
     if (this.slow > 2.5 && !this.mover.drag) { this.slow = 0; this.adapt(ms); }
   }
   photo() {

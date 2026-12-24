@@ -36,6 +36,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     else if (mode == 5) { c = vec3f(textureLoad(hD, px, 0).w / 64.0) * k * 3.0; }
     else if (mode == 6) { c = hash33(vec3f(f32(g.id) + 1.0, f32((textureLoad(gC, px, 0).y >> 16u) & 255u), 2.0)) * k * 3.0; }
     else if (mode == 7) { c = max(g.f0, vec3f(g.rough)) * k * 3.0; }
+    else if (mode == 8) { c = g.alb; } else if (mode == 9) { c = g.f0; }     // plain values, for tools/bake-pano.mjs
   }
   // outline: selected object, or the one under the pointer
   let sel = F.tick.y; let hov = F.tick.z;

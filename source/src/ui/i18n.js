@@ -13,6 +13,16 @@ export const TEXT = {
   err_title: ['เปิดห้องไม่สำเร็จ', 'The room could not start'],
   err_lost: ['การ์ดจอหยุดทำงานกลางคัน โหลดหน้าใหม่เพื่อเริ่มต่อ การตั้งค่าของคุณยังอยู่', 'The graphics card stopped responding. Reload to continue; your settings are kept.'],
   reload: ['โหลดใหม่', 'Reload'],
+  // the light version made of pictures
+  l_light_v: ['กำลังโหลดภาพห้อง', 'Loading the pictures of the room'],
+  slow_open: ['เปิดแบบเบาแทน', 'Open the light version instead'],
+  detail: ['รายละเอียดสำหรับแจ้งปัญหา', 'Details for a bug report'],
+  hint_simple: ['ลากเพื่อมองรอบห้อง เปลี่ยนเวลา ไฟ และสีได้', 'Drag to look around. Change the time of day, the lamps and the colours.'],
+  is_light: ['กำลังดูแบบเบา เป็นภาพที่เรนเดอร์ไว้ก่อน เดินและย้ายของไม่ได้', 'This is the light version, made of pictures rendered beforehand. Walking and moving things need the full one.'],
+  is_full: ['ถ้าเครื่องช้าหรือร้อน ใช้แบบเบาได้ แต่จะเดินและย้ายของไม่ได้', 'If this device is slow or runs hot, there is a light version without walking or moving things.'],
+  to_full: ['ลองเปิดแบบเต็ม', 'Try the full version'], to_light: ['เปลี่ยนเป็นแบบเบา', 'Switch to the light version'],
+  p_auto: ['เครื่องนี้เปิดแบบเต็มไม่ได้ เลยเปิดแบบเบาให้แทน', 'The full version could not start here, so this is the light one.'],
+  p_net: ['โหลดภาพไม่สำเร็จ ลองใหม่อีกครั้ง', 'The picture could not be loaded. Please try again.'],
   // modes and hints
   walk: ['เดินดู', 'Look around'], move: ['ย้ายของ', 'Move things'],
   hint_walk: ['ลากเพื่อมองรอบห้อง คลิกพื้นเพื่อเดิน หรือใช้ W A S D คลิกของเพื่อเปลี่ยนสี', 'Drag to look around. Click the floor to walk there, or use W A S D. Click a thing to recolour it.'],

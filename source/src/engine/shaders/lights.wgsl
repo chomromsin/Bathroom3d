@@ -21,7 +21,6 @@ fn glassT(d: vec3f) -> vec3f { return vec3f(0.955, 0.975, 0.962) * (1.0 - glassF
 
 // ── lamps: 0,1 mirror sconces · 2 pendant · 3 floating bulb · 4 candle ───────
 const LAMPS = 5;
-const LAMP_OBJ = array<u32, 5>(O_SCONCE_L, O_SCONCE_R, O_PENDANT, O_BULB, O_CANDLE);
 
 fn lampWeight(i: i32, x: vec3f, n: vec3f, wrap: f32) -> f32 {
   let c = F.lampCol[i];
@@ -97,11 +96,13 @@ fn sampleGGX(n: vec3f, v: vec3f, rough: f32, u: vec2f) -> vec3f {
 // ── surfel cache ─────────────────────────────────────────────────────────────
 // One surfel per 5 cm cell and dominant normal axis. The table maps a cell to a
 // pool entry; entries are created by whichever ray touches the surface first.
+// Four plain vec4s: three-component members in storage have to be packed and
+// unpacked by Safari's shader translator, which is best left out of the way.
 struct Surfel {
-  pos: vec3f, count: f32,
-  nrm: vec3f, idpart: u32,
-  direct: vec3f, key: u32,
-  bounce: vec3f, born: u32,
+  pos: vec4f,      // position, sample count
+  direct: vec4f,   // light straight from sun, sky and lamps
+  bounce: vec4f,   // light that has bounced
+  info: vec4u,     // normal (octahedral), object | part << 8, table key, frame of birth
 }
 const SURFEL_MAX = 98304u;
 const TABLE_SIZE = 1497600u;    // GCOUNT · 6
@@ -115,16 +116,19 @@ fn surfelKey(p: vec3f, n: vec3f) -> u32 {
   let c = clamp(vec3i(floor((p - GMIN) * GINV)), vec3i(0), GDIM - 1);
   return u32(c.x + GDIM.x * (c.y + GDIM.y * c.z)) * 6u + ax;
 }
+// A cell is claimed by setting the top bit: whoever finds it empty owns it. Until
+// the owner stores the entry the cell reads as empty.
+const CLAIMED = 0x80000000u;
+fn surfelAt(key: u32) -> u32 { return atomicLoad(&table[key]) & 0x7FFFFFFFu; }
 fn surfelTouch(p: vec3f, n: vec3f, id: u32, part: u32) {
   let k = surfelKey(p + n * 0.012, n);
   if (atomicLoad(&table[k]) != 0u) { return; }
-  let r = atomicCompareExchangeWeak(&table[k], 0u, 0xFFFFFFFFu);
-  if (!r.exchanged) { return; }
+  if (atomicOr(&table[k], CLAIMED) != 0u) { return; }
   let i = atomicAdd(&counts[0], 1u);
   if (i >= SURFEL_MAX) { return; }
-  pool[i].pos = p; pool[i].nrm = n; pool[i].count = 0.0;
-  pool[i].idpart = id | (part << 8u); pool[i].key = k; pool[i].born = F.tick.x;
-  pool[i].direct = vec3f(0.0); pool[i].bounce = vec3f(0.0);
+  pool[i].pos = vec4f(p, 0.0);
+  pool[i].direct = vec4f(0.0); pool[i].bounce = vec4f(0.0);
+  pool[i].info = vec4u(octEnc(n), id | (part << 8u), k, F.tick.x);
   atomicStore(&table[k], i + 1u);
 }
 struct Cached { e: vec3f, ok: bool }
@@ -133,10 +137,11 @@ struct Cached { e: vec3f, ok: bool }
 fn surfelGather(p: vec3f, n: vec3f, id: u32, part: u32, u: vec2f) -> Cached {
   let t = onb(n);
   let q = p + n * 0.012;
-  var i = atomicLoad(&table[surfelKey(q + t[0] * ((u.x - 0.5) * 0.06) + t[1] * ((u.y - 0.5) * 0.06), n)]);
-  if (i == 0u || i > SURFEL_MAX || pool[i - 1u].count < 1.0) { i = atomicLoad(&table[surfelKey(q, n)]); }
+  var i = surfelAt(surfelKey(q + t[0] * ((u.x - 0.5) * 0.06) + t[1] * ((u.y - 0.5) * 0.06), n));
+  if (i == 0u || i > SURFEL_MAX || pool[i - 1u].pos.w < 1.0) { i = surfelAt(surfelKey(q, n)); }
   if (i == 0u) { surfelTouch(p, n, id, part); return Cached(vec3f(0.0), false); }
   if (i > SURFEL_MAX) { return Cached(vec3f(0.0), false); }
-  if (pool[i - 1u].count < 1.0) { return Cached(vec3f(0.0), false); }
-  return Cached(pool[i - 1u].direct + pool[i - 1u].bounce, true);
+  if (pool[i - 1u].pos.w < 1.0) { return Cached(vec3f(0.0), false); }
+  let e = pool[i - 1u].direct + pool[i - 1u].bounce;
+  return Cached(e.xyz, true);
 }

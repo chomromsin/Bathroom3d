@@ -196,14 +196,10 @@ fn terrain(p: vec2f) -> Terr {
   return Terr(g + c, c);
 }
 
-// garden trees and hedges: x, z, radius, height
+// garden trees and hedges: x, z, radius, height (F.trees, see frame.js)
 const NT = 11;
-const TREES = array<vec4f, 11>(
-  vec4f(-16.0, -29.0, 4.3, 9.4), vec4f(-24.5, -38.0, 5.6, 12.4), vec4f(-9.5, -61.0, 4.6, 9.8), vec4f(12.5, -37.0, 4.0, 8.6),
-  vec4f(21.0, -32.0, 5.0, 11.2), vec4f(31.0, -52.0, 6.4, 13.5), vec4f(3.6, -84.0, 5.6, 11.0), vec4f(-38.0, -66.0, 7.0, 14.0),
-  vec4f(-4.6, -47.0, 0.95, 9.6), vec4f(-1.9, -51.5, 0.85, 8.2), vec4f(6.3, -56.0, 1.0, 10.4));
-fn treeC(i: i32) -> vec3f { let T = TREES[i]; return vec3f(T.x, ground(T.xy) + T.w * select(0.60, 0.52, T.z < 1.5), T.y); }
-fn treeR(i: i32) -> vec3f { let T = TREES[i]; return vec3f(T.z, T.w * select(0.40, 0.49, T.z < 1.5), T.z); }
+fn treeC(i: i32) -> vec3f { let T = F.trees[i]; return vec3f(T.x, ground(T.xy) + T.w * select(0.60, 0.52, T.z < 1.5), T.y); }
+fn treeR(i: i32) -> vec3f { let T = F.trees[i]; return vec3f(T.z, T.w * select(0.40, 0.49, T.z < 1.5), T.z); }
 fn clump(p: vec3f) -> f32 {            // rounded tufts: 1 at a tuft centre, 0 in the gaps
   let i = floor(p); let f = p - i; var d = 9.0;
   for (var k = F.zero.x; k < 27; k++) {
@@ -212,12 +208,12 @@ fn clump(p: vec3f) -> f32 {            // rounded tufts: 1 at a tuft centre, 0 i
   }
   return 1.0 - clamp(sqrt(d), 0.0, 1.0);
 }
-var<private> tc: array<vec3f, 11>;
+var<private> tc: array<vec4f, 11>;      // crown centres
 struct Foliage { d: f32, ao: f32 }
 fn garden(p: vec3f, fine: bool) -> Foliage {
   var d = 60.0; var ao = 1.0; var slim = false; var tip = 1.0;
   for (var i = F.zero.x; i < NT; i++) {
-    let R = treeR(i); let q = p - tc[i];
+    let R = treeR(i); let q = p - tc[i].xyz;
     let lo = min(R.x, R.y);
     let e = (length(q / R) - 1.0) * lo;
     if (e > 2.2) { d = min(d, e - 0.9); continue; }
@@ -234,7 +230,7 @@ fn garden(p: vec3f, fine: bool) -> Foliage {
       }
     } else { b = e * 0.8 + 0.10 * q.y / R.y; }
     // trunk
-    let T = TREES[i];
+    let T = F.trees[i];
     let tr = max(length(q.xz + vec2f(sin(q.y * 0.7), cos(q.y * 0.5)) * 0.10) - 0.05 * T.z - 0.04, q.y);
     if (tr < b && tr < d) { d = min(d, tr); ao = -1.0; }
     if (b < d) { d = b; ao = 1.0; slim = R.x < 1.5; tip = select(1.0, 1.0 - smoothstep(0.62, 0.98, q.y / R.y), slim); }
@@ -254,10 +250,8 @@ fn garden(p: vec3f, fine: bool) -> Foliage {
   }
   return Foliage(d, ao);
 }
-// beyond the lawn: a broken hedgerow with trees, a second row, loners in the fields
+// beyond the lawn (F.mid): a broken hedgerow with trees, a second row, loners in the fields
 const NM = 41;
-const MID = array<vec4f, 41>(
-  vec4f(-135.6, -117.5, 6.0, 14.0), vec4f(-119.5, -118.2, 5.2, 11.1), vec4f(-109.4, -118.9, 3.7, 8.1), vec4f(-99.9, -117.7, 6.4, 14.3), vec4f(-62.4, -121.2, 3.3, 7.7), vec4f(-28.0, -120.4, 4.7, 11.0), vec4f(-15.7, -118.0, 6.6, 14.5), vec4f(-2.9, -108.7, 4.5, 9.5), vec4f(10.9, -112.1, 4.9, 10.2), vec4f(19.9, -108.0, 6.9, 13.9), vec4f(50.2, -106.8, 3.8, 9.4), vec4f(70.8, -107.3, 3.1, 8.3), vec4f(80.5, -108.3, 3.7, 8.7), vec4f(91.8, -107.3, 3.2, 8.4), vec4f(105.8, -108.6, 4.4, 9.4), vec4f(118.5, -105.6, 4.3, 9.0), vec4f(156.1, -118.8, 3.8, 9.3), vec4f(178.7, -120.5, 3.8, 9.2), vec4f(-203.1, -213.6, 6.7, 15.7), vec4f(-166.3, -211.4, 4.8, 10.3), vec4f(-130.7, -204.6, 4.8, 10.7), vec4f(-32.6, -189.8, 6.2, 15.2), vec4f(-14.1, -185.9, 3.6, 9.3), vec4f(18.8, -190.2, 4.7, 10.8), vec4f(41.8, -194.5, 3.8, 10.2), vec4f(63.3, -196.4, 5.6, 12.9), vec4f(86.0, -208.2, 5.6, 15.4), vec4f(108.5, -214.0, 4.6, 12.1), vec4f(133.4, -217.2, 5.2, 13.0), vec4f(170.7, -215.5, 7.0, 15.9), vec4f(200.8, -224.5, 3.6, 10.0), vec4f(238.6, -212.4, 5.0, 13.9), vec4f(269.9, -212.0, 4.9, 12.4), vec4f(-75.1, -149.4, 6.8, 14.0), vec4f(26.8, -155.6, 6.7, 13.5), vec4f(60.2, -167.8, 6.9, 13.6), vec4f(-129.0, -161.5, 6.7, 13.4), vec4f(9.5, -263.4, 5.6, 11.9), vec4f(-57.0, -288.3, 6.3, 12.0), vec4f(98.7, -276.3, 6.5, 13.4), vec4f(-24.7, -173.9, 4.9, 11.9));
 fn hedgeZ(x: f32) -> f32 { return -112.0 + 7.0 * sin(x * 0.021) + 3.0 * sin(x * 0.06 + 1.0); }
 fn midTree(q: vec3f, p: vec3f, T: vec4f, small: bool) -> Foliage {
   let R = vec3f(T.z, T.w * 0.44, T.z); let lo = min(R.x, R.y);
@@ -290,7 +284,7 @@ fn midHedge(p: vec3f, g: f32) -> Foliage {
 fn midShade(p: vec3f, sd: vec3f) -> f32 {
   var t = 0.0; let k = 1.0 / max(sd.y, 0.05);
   for (var i = F.zero.x; i < NM; i++) {
-    let T = MID[i]; let o = p.xz - T.xy;
+    let T = F.mid[i]; let o = p.xz - T.xy;
     if (dot(o, o) > sq(T.w * k + T.z)) { continue; }
     let R = vec3f(T.z, T.w * 0.44, T.z) * 0.95; let q = vec3f(o.x, p.y - T.w * 0.60, o.y) / R;
     let v0 = sd / R; let l = length(v0); let v = v0 / l; let b = -dot(q, v); let h2 = dot(q, q) - b * b;
@@ -303,7 +297,7 @@ fn midShade(p: vec3f, sd: vec3f) -> f32 {
 fn crownShade(p: vec3f, sd: vec3f) -> f32 {
   var t = 0.0;
   for (var i = F.zero.x; i < NT; i++) {
-    let R = treeR(i) * 0.93; let q = (p - tc[i]) / R; let v0 = sd / R; let l = length(v0); let v = v0 / l;
+    let R = treeR(i) * 0.93; let q = (p - tc[i].xyz) / R; let v0 = sd / R; let l = length(v0); let v = v0 / l;
     let b = -dot(q, v); let h2 = dot(q, q) - b * b;
     if (h2 > 1.0) { continue; }
     let s = sqrt(1.0 - h2); t += max(b + s - max(b - s, 0.0), 0.0) * min(R.x, 5.0) * 0.45;
@@ -324,7 +318,7 @@ fn land(@builtin(global_invocation_id) gid0: vec3u) {
   let d = envDir((vec2f(gid) + 0.5) / vec2f(dim));
   var o = vec4f(-1.0, 0.0, 0.0, 0.0);
   let eye = vec3f(0.0, EYE_H, 0.0);
-  for (var i = F.zero.x; i < NT; i++) { tc[i] = treeC(i); }
+  for (var i = F.zero.x; i < NT; i++) { tc[i] = vec4f(treeC(i), 0.0); }
   var tHit = 1e9;
   if (d.y < 0.26) {
     var t = 3.0; var tp = 3.0; var hit = false;
@@ -386,7 +380,7 @@ fn land(@builtin(global_invocation_id) gid0: vec3u) {
         let s = z / dir.y; if (abs(dir.x * s) > 260.0) { continue; }
         t0 = (s - 5.0) / hl; t1 = (s + 5.0) / hl; g0 = ground(dir * s);
       } else {
-        T = MID[i]; let s = dot(T.xy, dir); let off = T.xy - dir * s;
+        T = F.mid[i]; let s = dot(T.xy, dir); let off = T.xy - dir * s;
         if (s < 60.0 || dot(off, off) > sq(T.z * 1.25 + 0.9)) { continue; }
         t0 = (s - T.z * 1.35 - 0.6) / hl; t1 = (s + T.z * 1.35) / hl; g0 = ground(T.xy);
         if (abs(eye.y + d.y * s / hl - g0 - T.w * 0.5) > T.w * 0.62 + 1.2) { continue; }
@@ -488,7 +482,9 @@ fn starfield(d: vec3f) -> vec3f {
 
 fn outdoors(d: vec3f, uv: vec2f, steps: i32) -> vec3f {
   let ld = vec2f(textureDimensions(landT));
-  let l = textureLoad(landT, vec2u(clamp(uv * ld, vec2f(0.0), ld - 1.0)), 0);
+  // a small map would show its pixels: move it about, and let the frames blend
+  let wob = select(vec2f(0.0), F.jit.zw, ld.x < 3000.0);
+  let l = textureLoad(landT, vec2u(clamp(uv * ld + wob, vec2f(0.0), ld - 1.0)), 0);
   let day = F.sunTrue.y > -0.03;
   let sd = select(F.moonTrue.xyz, F.sunTrue.xyz, day);
   let clear = 1.0 - smoothstep(0.30, 0.74, F.cloud.x) * 0.985;
@@ -509,7 +505,7 @@ fn outdoors(d: vec3f, uv: vec2f, steps: i32) -> vec3f {
   let p = d * l.x; let r = l.x;
   let w = abs(l.w); let near = w > 1.5 && w < 4.5; let bark = w > 3.5 && w < 4.5; let slope = w > 4.5;
   var n = vec3f(l.y, sqrt(max(0.0, 1.0 - l.y * l.y - l.z * l.z)) * select(1.0, -1.0, l.w < 0.0), l.z);
-  for (var i = F.zero.x; i < NT; i++) { tc[i] = treeC(i); }
+  for (var i = F.zero.x; i < NT; i++) { tc[i] = vec4f(treeC(i), 0.0); }
   let pw = p + vec3f(0.0, EYE_H, 0.0); let px = r * 0.0008;            // px: what one pixel covers, metres
   var alb = vec3f(0.0); var ao = 0.35 + 0.65 * clamp(n.y, 0.0, 1.0); var glow = 0.0;
   if (near) {

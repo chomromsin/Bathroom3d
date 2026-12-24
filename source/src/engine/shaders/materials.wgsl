@@ -12,33 +12,36 @@ struct Mat {
 }
 
 // Palette slot per (object, part)
-const SLOT = array<u32, 116>(
-  M_FRAME, M_SILL, M_METAL, 0u,          // window
-  M_DOOR, M_DOOR, M_METAL, 0u,           // door
-  M_METAL, 0u, 0u, 0u,                   // trim
-  M_CABINET, M_COUNTER, M_METAL, 0u,     // vanity
-  M_BASIN, M_METAL, 0u, 0u,              // basin
-  M_METAL, M_METAL, 0u, 0u,              // mirror
-  M_METAL, M_BASIN, 0u, 0u,              // sconces
-  M_METAL, M_BASIN, 0u, 0u,
-  M_METAL, M_BASIN, 0u, 0u,              // pendant
-  M_METAL, 0u, 0u, 0u,                   // basin taps
-  M_TUB_OUT, M_TUB_IN, M_METAL, 0u,      // bath
-  M_METAL, 0u, 0u, 0u,                   // bath taps
-  M_TRAY, 0u, 0u, 0u,                    // board
-  M_CANDLE, M_BOTTLE, 0u, 0u,            // candle
-  M_CUP, M_SOAP, 0u, 0u,                 // soap
-  M_POT, M_POT, M_LEAF, 0u,              // plant
-  M_METAL, M_TOWEL_A, M_TOWEL_B, 0u,     // rail
-  M_STOOL, 0u, 0u, 0u,                   // stool
-  M_TOWEL_A, M_TOWEL_B, 0u, 0u,          // towels
-  M_METAL, M_TOWEL_A, 0u, 0u,            // paper
-  M_TOILET, M_METAL, 0u, 0u,             // flush plate
-  M_TOILET, M_TOILET, 0u, 0u,            // toilet
-  M_MAT, 0u, 0u, 0u,                     // mat
-  M_BOTTLE, M_BOTTLE, 0u, 0u,            // bottle
-  M_CUP, M_TRAY, M_TOWEL_B, M_CUP,       // cup
-  M_MUG, 0u, 0u, 0u, M_BOWL, 0u, 0u, 0u, M_VASE, M_VASE, 0u, 0u, M_BASIN, M_BASIN, 0u, 0u);
+// (a switch, not a constant array: some compilers copy such an array per use)
+fn slotOf(id: u32, part: u32) -> u32 {
+  switch (id * 4u + part) {
+    case 0u: { return M_FRAME; }
+    case 1u: { return M_SILL; }
+    case 2u, 6u, 8u, 14u, 17u, 20u, 21u, 24u, 28u, 32u, 36u, 42u, 44u, 64u, 76u, 81u: { return M_METAL; }
+    case 4u, 5u: { return M_DOOR; }
+    case 12u: { return M_CABINET; }
+    case 13u: { return M_COUNTER; }
+    case 16u, 25u, 29u, 33u, 112u, 113u: { return M_BASIN; }
+    case 40u: { return M_TUB_OUT; }
+    case 41u: { return M_TUB_IN; }
+    case 48u, 97u: { return M_TRAY; }
+    case 52u: { return M_CANDLE; }
+    case 53u, 92u, 93u: { return M_BOTTLE; }
+    case 56u, 96u, 99u: { return M_CUP; }
+    case 57u: { return M_SOAP; }
+    case 60u, 61u: { return M_POT; }
+    case 62u: { return M_LEAF; }
+    case 65u, 72u, 77u: { return M_TOWEL_A; }
+    case 66u, 73u, 98u: { return M_TOWEL_B; }
+    case 68u: { return M_STOOL; }
+    case 80u, 84u, 85u: { return M_TOILET; }
+    case 88u: { return M_MAT; }
+    case 100u: { return M_MUG; }
+    case 104u: { return M_BOWL; }
+    case 108u, 109u: { return M_VASE; }
+    default: { return 0u; }
+  }
+}
 
 fn lampOf(id: u32) -> i32 {
   if (id == O_SCONCE_L) { return 0; }
@@ -61,7 +64,7 @@ fn coarseAlbedo(id: u32, part: u32, p: vec3f) -> vec3f {
   }
   if (id == O_PLANT && part == 1u) { return vec3f(0.035, 0.025, 0.018); }
   if (id == O_BOTTLE) { return F.mat[M_BOTTLE].rgb * 0.45 + 0.004; }
-  let k = SLOT[id * 4u + part];
+  let k = slotOf(id, part);
   return F.mat[k].rgb * select(0.96, 0.75, k == M_METAL);
 }
 
@@ -302,7 +305,7 @@ fn surface(id: u32, part: u32, p: vec3f, n: vec3f, rd: vec3f, fw: f32) -> Mat {
   // ── objects ──
   let q = select(toLocal(id, p), p, id == O_WINDOW || id == O_TRIM);
   let nl = select(dirToLocal(id, n), n, id == O_WINDOW || id == O_TRIM);
-  let slot = SLOT[id * 4u + part];
+  let slot = slotOf(id, part);
   let base = F.mat[slot];
   m.alb = base.rgb;
 

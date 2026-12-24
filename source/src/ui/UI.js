@@ -14,12 +14,23 @@ const narrow = matchMedia('(max-width: 760px), (max-height: 520px)');
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const btn = (ic, tip, onclick, cls = 'round') => h('button', { type: 'button', class: cls, tip, onclick }, icon(ic));
 
+// Phones from before 2024 have no popovers: stand in with a class and two events
+const popovers = 'showPopover' in HTMLElement.prototype;
+if (!popovers) {
+  const open = new Set(), tell = (p, k, on) => { const e = new Event(k); e.newState = on ? 'open' : 'closed'; p.dispatchEvent(e); };
+  const flip = (p, on) => { if (open.has(p) === on) return; if (on) open.forEach((q) => flip(q, false)); tell(p, 'beforetoggle', on); if (on) open.add(p); else open.delete(p); p.classList.toggle('shown', on); tell(p, 'toggle', on); };
+  HTMLElement.prototype.showPopover = function () { flip(this, true); }; HTMLElement.prototype.hidePopover = function () { flip(this, false); };
+  addEventListener('pointerdown', (e) => { const b = e.target.closest?.('[popovertarget]'); open.forEach((p) => { if (!p.contains(e.target) && b?.getAttribute('popovertarget') !== p.id) flip(p, false); }); }, true);
+  addEventListener('click', (e) => { const b = e.target.closest?.('[popovertarget]'), p = b && document.getElementById(b.getAttribute('popovertarget')); if (p) flip(p, !open.has(p)); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') open.forEach((p) => flip(p, false)); });
+}
+
 export class UI {
   constructor(root, app) {
     this.root = root; this.app = app; this.syncs = []; this.dirty = true;
     const s = app.state; this.s = s;
     setLang(s.lang);
-    root.className = 'ui';
+    root.className = app.simple ? 'ui simple' : 'ui';      // `.full` marks what the light version cannot do
     root.append(this.colours(), this.modeBar(), this.corner(), this.deck(), this.toolbar(), this.floats());
     // after a mouse click the keys belong to walking again, not to the button
     root.addEventListener('pointerup', (e) => { if (e.target.type === 'range') e.target.blur(); });
@@ -39,10 +50,11 @@ export class UI {
     const walls = h('div', { class: 'body', role: 'tabpanel', id: 'p-walls', 'aria-labelledby': 't-walls' },
       this.use(swatches({ label: 'tiles', colours: TILE_SWATCHES.map(([k, c]) => [c, `c_${k}`]), ...tile('hex') })),
       line('other', this.use(colour({ label: 'other', ...tile('hex') }))),
-      h('h3', {}, T('shape')), this.use(pills({ label: 'shape', options: [0, 1, 2, 3, 4].map((i) => [i, `s${i}`]), ...tile('shape') })),
+      h('div', { class: 'full' }, h('h3', {}, T('shape')), this.use(pills({ label: 'shape', options: [0, 1, 2, 3, 4].map((i) => [i, `s${i}`]), ...tile('shape') })),
       h('h3', {}, T('finish')), this.use(pills({ label: 'finish', options: [0, 1, 2].map((i) => [i, `f${i}`]), ...tile('finish') })),
       this.use(slider({ label: 'hand', min: 0, max: 1, step: 0.01, ...tile('hand') })),
-      h('div', { class: 'row pair' }, this.use(slider({ label: 'grout', min: LIMITS.grout[0], max: LIMITS.grout[1], step: 0.0005, ...tile('grout') })), this.use(colour({ label: 'grout_c', ...tile('groutHex') }))),
+      h('div', { class: 'row pair' }, this.use(slider({ label: 'grout', min: LIMITS.grout[0], max: LIMITS.grout[1], step: 0.0005, ...tile('grout') })), this.use(colour({ label: 'grout_c', ...tile('groutHex') })))),
+      h('div', { class: 'row lite' }, h('span', { class: 'lab' }, T('grout')), this.use(colour({ label: 'grout_c', ...tile('groutHex') }))),
       h('hr'),
       line('plaster', this.use(colour({ label: 'plaster', ...slot('plaster') }))),
       line('ceiling', this.use(colour({ label: 'ceiling', ...slot('ceiling') }))),
@@ -55,7 +67,7 @@ export class UI {
       const head = h('button', { type: 'button', class: 'thing', 'aria-expanded': 'false', onclick: () => this.openRow(this.open === g.key ? null : g.key) }, h('span', {}, T(g.key)), h('span', { class: 'dots' }, dots), icon('chev'));
       if (g.special === 'cabinet') {
         const painted = () => s.slots.cabinet[1] > 0.5;
-        body.append(this.use(pills({ label: 'finish', options: [[false, 'wood'], [true, 'paint']], get: painted, set: (v) => app.setSlot('cabinet', v ? PAINT[1] : WOODS[0], v ? 1 : 0) })));
+        if (!app.simple) body.append(this.use(pills({ label: 'finish', options: [[false, 'wood'], [true, 'paint']], get: painted, set: (v) => app.setSlot('cabinet', v ? PAINT[1] : WOODS[0], v ? 1 : 0) })));
         const sets = [WOODS, PAINT].map((c, i) => { const w = swatches({ label: 'cabinet', colours: c.map((x) => [x]), ...slot('cabinet') }); this.syncs.push(() => { w.el.hidden = painted() !== !!i; }); return this.use(w); });
         body.append(...sets, line('other', this.use(colour({ label: 'other', ...slot('cabinet') }))));
       } else if (g.special === 'metal') {
@@ -66,7 +78,7 @@ export class UI {
           if (p.label) body.append(h('h3', {}, T(p.label)));
           body.append(h('div', { class: 'row tight' }, this.use(swatches({ label: p.label ?? g.key, colours: p.colours.map((x) => [x]), ...slot(p.slot) })), this.use(colour({ label: 'other', ...slot(p.slot) }))));
         }
-        if (g.special === 'veins') body.append(this.use(slider({ label: 'veins', min: 0, max: 1, step: 0.01, get: () => s.slots.counter[1], set: (v) => app.setSlot('counter', s.slots.counter[0], v) })));
+        if (g.special === 'veins' && !app.simple) body.append(this.use(slider({ label: 'veins', min: 0, max: 1, step: 0.01, get: () => s.slots.counter[1], set: (v) => app.setSlot('counter', s.slots.counter[0], v) })));
       }
       const el = h('div', { class: 'item' }, head, body); this.rows[g.key] = { el, head, body };
       return el;
@@ -104,8 +116,8 @@ export class UI {
     this.undoB = btn('undo', 'undo', () => app.mover.undo()); this.redoB = btn('redo', 'redo', () => app.mover.redo());
     this.history = h('div', { class: 'group', hidden: true }, this.undoB, this.redoB, btn('home', 'home_all', () => app.mover.homeAll()));
     this.syncs.push(() => { this.undoB.disabled = !app.mover.undoStack.length; this.redoB.disabled = !app.mover.redoStack.length; });
-    this.hint = h('p', { class: 'hint' }, T(() => `hint_${app.mode === 'move' ? 'move' : 'walk'}${touch.matches ? '_t' : ''}`));
-    return h('div', { class: 'top' }, h('div', { class: 'bar' }, h('div', { class: 'group', role: 'group', label: 'walk' }, this.modes.map((m) => m[1])), this.history), this.hint);
+    this.hint = h('p', { class: 'hint' }, T(() => app.simple ? 'hint_simple' : `hint_${app.mode === 'move' ? 'move' : 'walk'}${touch.matches ? '_t' : ''}`));
+    return h('div', { class: 'top' }, h('div', { class: 'bar' }, h('div', { class: 'group full', role: 'group', label: 'walk' }, this.modes.map((m) => m[1])), this.history), this.hint);
   }
   setMode(m) {
     this.modes.forEach(([k, b]) => b.setAttribute('aria-pressed', String(k === m)));
@@ -116,7 +128,7 @@ export class UI {
 
   // ── viewpoints, picture, settings ─────────────────────────────────────────
   pop(id, anchor, ...kids) {
-    const p = h('div', { class: 'panel pop', id, popover: 'auto' }, kids);
+    const p = h('div', popovers ? { class: 'panel pop', id, popover: 'auto' } : { class: 'panel pop plain', id }, kids);
     p.addEventListener('beforetoggle', (e) => { anchor.setAttribute('aria-expanded', String(e.newState === 'open')); });
     p.addEventListener('toggle', (e) => { if (e.newState === 'open') this.place(p, p.anchor ?? anchor); });
     anchor.setAttribute('aria-expanded', 'false'); anchor.setAttribute('popovertarget', id);
@@ -132,8 +144,8 @@ export class UI {
     const view = h('button', { type: 'button', class: 'pill big' }, icon('eye'), h('span', {}, T('view')));
     const gear = btn('gear', 'settings', null);
     const vp = this.pop('pop-view', view,
-      h('div', { class: 'pills', role: 'group', label: 'view' }, Object.keys(VIEWS).map((k) => h('button', { type: 'button', class: 'pill', onclick: () => app.goTo(k) }, T(`v_${k}`)))),
-      this.use(slider({ label: 'height', min: LIMITS.height[0], max: LIMITS.height[1], step: 0.01, fmt: (v) => `${v.toFixed(2)} ${getLang() === 'th' ? 'ม.' : 'm'}`, ...val('height') })),
+      h('div', { class: 'pills', role: 'group', label: 'view' }, (app.views ?? Object.keys(VIEWS)).map((k) => h('button', { type: 'button', class: 'pill', onclick: () => app.goTo(k) }, T(`v_${k}`)))),
+      h('div', { class: 'full' }, this.use(slider({ label: 'height', min: LIMITS.height[0], max: LIMITS.height[1], step: 0.01, fmt: (v) => `${v.toFixed(2)} ${getLang() === 'th' ? 'ม.' : 'm'}`, ...val('height') }))),
       this.use(slider({ label: 'fov', min: LIMITS.fov[0], max: LIMITS.fov[1], step: 1, fmt: (v) => `${Math.round(v)}°`, get: () => app.walker.fov, set: (v) => app.set('fov', v) })));
     const stats = h('input', { type: 'checkbox', onchange: () => app.set('stats', stats.checked) }); this.syncs.push(() => { stats.checked = s.stats; });
     const sure = T(() => (this.sure ? 'reset_sure' : 'reset'));
@@ -142,8 +154,10 @@ export class UI {
       this.sure = true; relabel(); setTimeout(() => { this.sure = false; relabel(); }, 4000);
     } }, sure);
     const sp = this.pop('pop-set', gear,
-      h('h3', {}, T('quality')), this.use(pills({ label: 'quality', options: ['auto', 'low', 'medium', 'high', 'ultra'].map((k) => [k, `q_${k}`]), ...val('quality') })),
-      this.use(slider({ label: 'facing', min: LIMITS.facing[0], max: LIMITS.facing[1], step: 1, fmt: (v) => compass(v), ...val('facing', 0, (v) => app.setSky({ facing: v })) })),
+      h('div', { class: 'full' }, h('h3', {}, T('quality')), this.use(pills({ label: 'quality', options: ['auto', 'low', 'medium', 'high', 'ultra'].map((k) => [k, `q_${k}`]), ...val('quality') })),
+      this.use(slider({ label: 'facing', min: LIMITS.facing[0], max: LIMITS.facing[1], step: 1, fmt: (v) => compass(v), ...val('facing', 0, (v) => app.setSky({ facing: v })) }))),
+      h('div', { class: 'swap' }, h('p', {}, T(app.simple ? 'is_light' : 'is_full')), h('button', { type: 'button', class: 'pill wide', onclick: () => { app.store(); location.search = app.simple ? '?view=full' : '?view=light'; } }, T(app.simple ? 'to_full' : 'to_light')),
+        app.reason ? h('details', {}, h('summary', {}, T('detail')), h('pre', {}, app.reason)) : null),
       this.use(slider({ label: 'ev', min: LIMITS.ev[0], max: LIMITS.ev[1], step: 0.05, fmt: (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`, ...val('ev') })),
       h('div', { class: 'row' }, h('span', { class: 'lab' }, T('language')), h('div', { class: 'pills', role: 'group', label: 'language' }, [['th', 'ไทย'], ['en', 'English']].map(([k, n]) => { const b = h('button', { type: 'button', class: 'pill', lang: k, onclick: () => app.setLanguage(k) }, n); this.syncs.push(() => b.setAttribute('aria-pressed', String(s.lang === k))); return b; }))),
       h('label', { class: 'row check' }, stats, h('span', {}, T('stats'))), reset);
@@ -171,7 +185,7 @@ export class UI {
       const d = h('button', { type: 'button', class: 'chip lampdot', 'aria-expanded': 'false', onclick: () => show(i) });
       const f = () => d.setAttribute('aria-label', `${t('lamp_c')} ${t(k)}`); this.syncs.push(f); dots.push(d);
       this.syncs.push(() => { b.setAttribute('aria-pressed', String(s.lamps[i].on)); d.style.setProperty('--c', s.lamps[i].hex); });
-      return h('div', { class: 'lamp' }, b, d);
+      return h('div', { class: k === 'bulb' ? 'lamp full' : 'lamp' }, b, d);
     });
     const any = () => s.lamps.some((l) => l.on);
     const all = h('button', { type: 'button', class: 'pill quiet', onclick: () => app.allLamps(!any()) }, T(() => (any() ? 'all_off' : 'all_on')));
@@ -181,7 +195,7 @@ export class UI {
     return h('div', { class: 'deck' },
       h('div', { class: 'strip', role: 'group', label: 'scenes' }, scenes),
       h('div', { class: 'strip', role: 'group', label: 'lamps' }, h('span', { class: 'lab' }, T('lamps')), lamps, all),
-      h('div', { class: 'time' }, this.playB,
+      h('div', { class: 'time full' }, this.playB,
         this.use(slider({ label: 'time', min: 0, max: 24, step: 1 / 60, fmt: (v) => fmtHour(v), get: () => s.hour, set: (v) => { app.play(false); app.setSky({ hour: v }); }, cls: 'hour' })),
         this.use(slider({ label: 'clouds', min: 0, max: 1, step: 0.01, get: () => s.clouds, set: (v) => app.setSky({ clouds: v }), cls: 'sky' }))),
       lp);

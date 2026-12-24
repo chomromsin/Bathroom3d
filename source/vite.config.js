@@ -9,9 +9,10 @@ const classic = {
 
 export default defineConfig({
   base: './',
+  define: { __BUILD__: JSON.stringify(new Date().toISOString().slice(0, 16)) },
   plugins: [classic],
   build: {
-    outDir: '../site', emptyOutDir: true, target: 'esnext', chunkSizeWarningLimit: 2500, assetsInlineLimit: 0, modulePreload: false,
+    outDir: '../site', emptyOutDir: true, target: ['es2021', 'safari15.4'], chunkSizeWarningLimit: 2500, assetsInlineLimit: 0, modulePreload: false,
     cssCodeSplit: false,
     license: { fileName: 'licenses.md' },   // the notice three.js (MIT) asks for; the one of the fonts is public/licenses-fonts.txt
     rolldownOptions: { output: { format: 'iife', codeSplitting: false }, transform: { define: { 'import.meta': '{}' } } },
